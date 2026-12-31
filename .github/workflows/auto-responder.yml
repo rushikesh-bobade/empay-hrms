@@ -9,53 +9,56 @@ env:
 
 jobs:
   auto-reply:
+    if: >-
+      github.event.issue.pull_request == null &&
+      github.event.issue.state == 'open' &&
+      github.event.sender.type != 'Bot' &&
+      github.event.sender.login != github.repository_owner
     runs-on: ubuntu-latest
     permissions:
       issues: write
-      pull-requests: write
     steps:
       - name: Acknowledge assignment requests
         uses: actions/github-script@v9
         with:
           script: |
-            // Ignore bot comments to prevent infinite loops
-            if (context.payload.sender.type === 'Bot') return;
-            
-            // Ignore comments made by the repository owner/maintainer
-            if (context.payload.sender.login === context.repo.owner) return;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issue = context.payload.issue;
+            const sender = context.payload.sender?.login;
 
-            // Ignore comments on Pull Requests (GitHub treats PR comments as issue_comment events)
-            if (context.payload.issue.pull_request) return;
-            
-            // Ignore comments on closed issues
-            if (context.payload.issue.state === 'closed') return;
-            
-            const commentBody = context.payload.comment.body.toLowerCase();
-            const textRequiresResponse = commentBody.includes('assign') || 
-                                         commentBody.includes('work on this') || 
-                                         commentBody.includes('can i take') || 
-                                         commentBody.includes('gssoc');
-            
-            if (textRequiresResponse) {
-              // We want to avoid spamming if the bot has already replied to this issue.
-              const comments = await github.rest.issues.listComments({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.issue.number
+            if (!sender || issue.pull_request || issue.state !== 'open') {
+              return;
+            }
+
+            const commentBody = (context.payload.comment?.body || '').toLowerCase();
+            const keywords = ['assign', 'work on this', 'can i take', 'gssoc'];
+            if (!keywords.some(keyword => commentBody.includes(keyword))) {
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: issue.number,
+              per_page: 100,
+            });
+
+            const marker = '<!-- empay-auto-responder -->';
+            const legacySignature = 'Thanks for expressing your interest in contributing';
+            const botAlreadyReplied = comments.some(
+              c => c.user?.type === 'Bot' &&
+                typeof c.body === 'string' &&
+                (c.body.includes(marker) || c.body.includes(legacySignature))
+            );
+
+            if (!botAlreadyReplied) {
+              const reply = `${marker}\nHi @${sender}! Thanks for expressing your interest in contributing to this issue.\n\nA project maintainer will review your request shortly. Please **wait until you are officially assigned** to this issue before starting work or submitting a Pull Request so multiple contributors do not duplicate effort.\n\nThanks for your patience and happy coding!`;
+
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: reply,
               });
-              
-              const botAlreadyReplied = comments.data.some(c => 
-                c.user.type === 'Bot' && c.body.includes('Thanks for expressing your interest in contributing')
-              );
-              
-              if (!botAlreadyReplied) {
-                const reply = `Hi @${context.payload.sender.login}! Thanks for expressing your interest in contributing to this issue.\n\nA project maintainer will review your request shortly. Please make sure to **wait until you are officially assigned** to this issue before you start working on it or submit a Pull Request. This ensures we don't have multiple people working on the same thing.\n\nThanks for your patience and happy coding! 🚀`;
-                
-                await github.rest.issues.createComment({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  issue_number: context.issue.number,
-                  body: reply
-                });
-              }
             }

@@ -1,35 +1,77 @@
 name: "Congratulate on Merge"
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches:
+      - main
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
 jobs:
   congratulate:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-      issues: write
     steps:
       - name: Congratulate Contributor
         uses: actions/github-script@v9
         with:
           script: |
-            const creator = context.payload.pull_request.user.login;
-            
-            // Ignore if the creator is the repository owner to prevent self-congratulations
-            if (creator === context.repo.owner) return;
-            
-            const targetBranch = context.payload.pull_request.base.ref;
-            const commentBody = `🎉 **Merged!** Congratulations on getting your Pull Request merged into the \`${targetBranch}\` branch, @${creator}! Thank you for your amazing contribution to **EmPay HRMS**.`;
-            
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: commentBody
-            });
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const marker = '<!-- empay-merge-congrats -->';
+
+            const commitShas = [...new Set([
+              context.sha,
+              ...(context.payload.commits || []).map(c => c.id),
+            ].filter(Boolean))].slice(0, 20);
+
+            const seenPrs = new Set();
+
+            for (const sha of commitShas) {
+              const associated = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner,
+                repo,
+                commit_sha: sha,
+              });
+
+              for (const pr of associated.data) {
+                if (!pr.merged_at || pr.base?.ref !== 'main' || seenPrs.has(pr.number)) {
+                  continue;
+                }
+                seenPrs.add(pr.number);
+
+                const creator = pr.user?.login;
+                if (!creator || creator === owner || pr.user?.type === 'Bot' || creator.includes('[bot]')) {
+                  continue;
+                }
+
+                const comments = await github.paginate(github.rest.issues.listComments, {
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  per_page: 100,
+                });
+
+                const alreadyPosted = comments.some(
+                  c => c.user?.login === 'github-actions[bot]' &&
+                    typeof c.body === 'string' &&
+                    (c.body.includes(marker) || c.body.includes('Congratulations on getting your Pull Request merged into'))
+                );
+                if (alreadyPosted) {
+                  continue;
+                }
+
+                const commentBody = `${marker}\n**Merged!** Congratulations on getting your Pull Request merged into \`main\`, @${creator}! Thank you for your contribution to **EmPay HRMS**.`;
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  body: commentBody,
+                });
+              }
+            }

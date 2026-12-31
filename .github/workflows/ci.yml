@@ -6,6 +6,13 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
   build-frontend:
     name: Build Frontend
@@ -24,7 +31,7 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: ./frontend
-        run: npm install
+        run: npm ci
 
       - name: Build frontend
         working-directory: ./frontend
@@ -47,4 +54,8 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: ./backend
-        run: npm install
+        run: npm ci
+
+      - name: Syntax check backend JavaScript files
+        working-directory: ./backend
+        run: find src scripts seed-demo-data.js -type f -name '*.js' -print0 | xargs -0 -n1 node --check
