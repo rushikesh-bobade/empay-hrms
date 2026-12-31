@@ -56,9 +56,9 @@ const sendEmail = async (to, subject, text, html = '') => {
     text,
   };
   if (html) {
-    // Sanitize HTML to prevent XSS
+    // Sanitize HTML to prevent XSS (inline styles are allowed on attributes; <style> tags are stripped)
     mailOptions.html = sanitizeHtml(html, {
-      allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img', 'h1', 'h2', 'table', 'tr', 'td', 'style']),
+      allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img', 'h1', 'h2', 'table', 'tr', 'td']),
       allowedAttributes: {
         '*': ['style', 'class'],
         'a': ['href', 'name', 'target']
